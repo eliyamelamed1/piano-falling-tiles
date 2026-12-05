@@ -2,17 +2,25 @@
 // The shell command parser of flow-guard: splits a command line and unwraps wrappers. Pure functions, no project state.
 // What each verb writes lives in flow-cmds.js.
 const C = require('./flow-cmds');
+// A backslash before one of these is a Windows path separator in the win reading; before a shell character it still escapes.
+const WIN_LITERAL = /[^\s'"$`\\;&|<>(){}*?[\]!#]/;
+// Inside double quotes bash lets a backslash escape only these; before anything else it stays.
+const DQ_ESCAPED = /[$`"\\\n]/;
 /** Splits a command line into segments (; && || | and newlines), each a list of words, plus redirect targets. Quotes respected. */
 // "< file" and "<<EOF" feed input: that word is read, never written, so it is dropped (it is neither an argument nor a target).
-function parse(cmd) {
+// Two readings of a backslash. Default: bash's own rules (unquoted, it escapes the next character and \<newline> joins lines; in double
+// quotes it escapes only $ ` " \ and newline; in single quotes it is literal). win: an unquoted backslash before a plain character stays,
+// the Windows-path reading (D:\a\_temp\.claude). flow-walk checks both readings when they differ.
+function parse(cmd, win) {
   const segs = []; let words = []; let redirs = []; let w = ''; let has = false; let q = null; let redirNext = false; let inputNext = false;
   const endWord = () => { if (has) { if (redirNext) { redirs.push(w); redirNext = false; } else if (inputNext) inputNext = false; else words.push(w); } w = ''; has = false; };
   const endSeg = () => { endWord(); if (words.length || redirs.length) segs.push({ words, redirs }); words = []; redirs = []; inputNext = false; };
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
-    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && i + 1 < cmd.length) w += cmd[++i]; else w += c; continue; }
+    if (q) { if (c === q) q = null; else if (c === '\\' && q === '"' && i + 1 < cmd.length && DQ_ESCAPED.test(cmd[i + 1])) { if (cmd[++i] !== '\n') w += cmd[i]; } else w += c; continue; }
     if (c === '"' || c === "'") { q = c; has = true; continue; }
-    if (c === '\\' && i + 1 < cmd.length && !/[a-zA-Z]/.test(cmd[i + 1])) { w += cmd[++i]; has = true; continue; }
+    if (c === '\\' && cmd[i + 1] === '\n') { i++; continue; } // line continuation: both characters go
+    if (c === '\\' && i + 1 < cmd.length && !(win && WIN_LITERAL.test(cmd[i + 1]))) { w += cmd[++i]; has = true; continue; }
     if (c === ' ' || c === '\t') { endWord(); continue; }
     if (c === ';' || c === '\n' || c === '|' || c === '&' || c === '(' || c === ')') {
       if (c === '&' && (w === '2' || w === '1') && cmd[i - 1] === '>') { w += c; continue; }

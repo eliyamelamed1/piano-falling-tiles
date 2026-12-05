@@ -61,13 +61,14 @@ if (!homeRepo) {
   }
 }
 // ---- what this call writes ----
-const shell = tool === 'Bash' || tool === 'PowerShell';
+// A command under a missing or unknown tool name is still read as a shell command (both readings in full): fail closed, never skipped.
+const shell = tool === 'Bash' || tool === 'PowerShell' || (typeof ti.command === 'string' && !ti.file_path && !ti.notebook_path);
 W.hookDirs.push(root + '/.claude/hooks', root + '/workflow/hooks', root + '/.claude/guards', root + '/guards');
 // A script file the guard reads before it runs (flow-walk scriptRun): the kit's own scripts are trusted, the rest are read.
 W.trusted.push((abs) => { const r = L.rel(L.real(root), abs); return r !== null && (KIT_IN_PROJECT.test(r) || (H.isHome(root) || fs.existsSync(root + '/workflow/hooks/flow-lib.js')) && KIT_SOURCE.test(r)); });
 let items;
 try {
-  items = shell ? W.walk(ti.command, startDir, home) : ti.file_path || ti.notebook_path ? [W.fileTarget(ti.file_path || ti.notebook_path, startDir, home)] : [];
+  items = shell ? W.walkFor(tool, ti.command, startDir, home) : ti.file_path || ti.notebook_path ? [W.fileTarget(ti.file_path || ti.notebook_path, startDir, home)] : [];
 } catch (e) { if (!flows.length) return []; throw e; }
 // Always, flow open or not: a kit hook run by hand reads a fake prompt, so it could approve, "kit ok", "seal ok" or reset.
 const hookRun = items.find((it) => it.kind === 'hookrun');
@@ -165,6 +166,14 @@ function guardProject(f) {
       if (!owner2.redSeen) block('the test of ' + owner2.id + ' never ran red.');
     }
   }
+  /** The extra reading of a backslash: a locked test, named or inside a folder it reaches, and a folder in a code flow. */
+  function altRules(r, it) {
+    for (const t of (state.tasks || []).filter((x) => x.locked)) {
+      const hit = it.folder ? (t.tests || []).find((g) => W.reaches(it, rdir + '/' + L.norm(g).replace(/^\.\//, '').split(/[*?{[]/)[0].replace(/\/+$/, ''))) : L.matchAny(t.tests, r) ? r : null;
+      if (hit) block((it.folder ? 'this command changes ' + (r ? r + '/' : 'the whole project folder') + ', which holds ' + hit + '. It' : r) + ' is locked: it already ran red for ' + t.id + '. A test is not changed to make it pass. If this test itself is wrong, ask the user to type /flow unlock.');
+    }
+    if (code && it.folder) block('this command changes files the guard cannot name (' + (it.raw || r) + ' is a folder). Name the files directly, or ask the user.');
+  }
   const globs = (state.tasks || []).flatMap((t) => [].concat(t.files || [], t.tests || [])).map((g) => L.norm(g).replace(/^\.\//, ''));
   /** Build output, local files and what .gitignore ignores are no part of the change, unless a task or flow file is under them. */
   const localOnly = (r, folder) => !!r && M.localOnly(rdir, r) && !L.isTestFile(r) && !L.matchAny(globs, r) && r !== '.flow' && !r.startsWith('.flow/')
@@ -195,16 +204,19 @@ function guardProject(f) {
       const folderHit = !rec && it.folder && Object.values(IND.RECORDS).map((x) => '.flow/' + x).find((x) => W.reaches(it, rdir + '/' + x));
       if (rec || folderHit) block((tool === 'NotebookEdit' ? 'a review record is not a notebook: ' : '') + 'write the review record with the Write tool, so the hooks can record exactly what the reviewer wrote (' + (rec || folderHit) + '; ' + IND.RULE + ').');
     }
-    if (r.startsWith('.flow/')) written.push({ dir, rel: r });
+    if (r.startsWith('.flow/') && !it.alt) written.push({ dir, rel: r });
     if (r.startsWith('.flow/') || r === '.flow' || (!it.folder && SKILL_TEXT.test(r))) continue;
     // The factory's cards are its working records (L.cardsDir): edited in every phase, like .flow/; out of the seals too.
     const cards = L.cardsDir(dir); if (cards && (r === cards || r.startsWith(cards + '/'))) continue;
     if (localOnly(r, it.folder)) continue;
     if (it.redirect && /\.(log|txt|out)$/i.test(r) && !fs.existsSync(it.abs)) continue; // new scratch output file
-    written.push({ dir, rel: r }); // a change to the work itself; blocked below, or allowed and then recorded
+    if (!it.alt) written.push({ dir, rel: r }); // a change to the work itself; blocked below, or allowed and then recorded
     // In a phase sealed as a whole tree, a file the seal reports as new may be deleted (the advice of the seal line): that file only.
     if (noEdit && it.rm && !it.folder && !f.corrupt && newOnes(dir, state).some((n) => n === r || (process.platform === 'win32' && n.toLowerCase() === r.toLowerCase()))) continue;
     if (noEdit) block(whyNoEdit + (shell ? ' This command changes ' + (r || 'files') + '.' : ''));
+    // The reading of a backslash the tool's shell does not use (flow-walk): it can reach what is protected (above: the kit, the state,
+    // the plan files, a locked phase), a locked test or a folder the guard cannot name; the task's scope is the shell's own reading.
+    if (it.alt) { altRules(r, it); continue; }
     if (!code) continue;
     if (it.folder) block('this command changes files the guard cannot name (' + (it.raw || r) + ' is a folder). Name the files directly, or ask the user.');
     taskRules(r, it);

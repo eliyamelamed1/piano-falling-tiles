@@ -16,6 +16,8 @@ const tooDeep = (p) => p.split('/').length > MAX_DEPTH;
 
 const UNREADABLE = /[$`]|%[A-Za-z_][A-Za-z0-9_]*%|^~/;
 const GLOB = /[*?[]/;
+// A backslash the two readings of parse() differ on: before a plain character (\a \_ \. \- \1).
+const WIN_BACKSLASH = /\\[^\s'"$`\\;&|<>(){}*?[\]!#]/;
 const SHELL_WORD = /^(do|then|else|elif|if|while|until|!|\{|\}|done|fi)$/;
 /** Flags that move a command into another folder, per command. "--x=dir" or "--x dir". Each one is read like a cd for that command only. */
 const DIR_FLAGS = {
@@ -163,16 +165,27 @@ const PATH_ARG = (a) => !/^-/.test(a) && !/:\/\//.test(a) && !/^@/.test(a) && (/
 const BINDERS = /^(read|for|select|mapfile|readarray|getopts|declare|typeset|local|unset|eval|source|\.)$/;
 
 /** Every write of a command line: [{ kind: 'path' | 'unsure' | 'install' | 'git', ... }]. cwd null = the folder is not known. */
-function walk(command, base0, home, depth, acc, rebound) {
+function walk(command, base0, home, depth, acc, rebound, oneReading, windowsFirst) {
   // A rebinding anywhere outside also holds inside: env HOME=x sh -c 'echo > ~/y'.
-  const out = acc || []; if (!acc) out.cds = 0; const cmd = String(command || ''); const rb = !!rebound || REBINDS.test(cmd);
+  // A backslash before a plain character is an escape to bash and a separator in a Windows path (cp x D:\a\_temp\.claude):
+  // the line is read both ways. The reading of the tool's shell is the command: bash for the Bash tool on every OS (Claude Code runs Git
+  // Bash on Windows, which drops the backslash), Windows paths for PowerShell. The other reading is marked alt: the guard checks its
+  // writes against what is protected (kit, state, locked tests ...), not against the task's scope.
+  if (!acc && !oneReading && WIN_BACKSLASH.test(String(command || ''))) {
+    const win = []; win.cds = 0; win.win = true; walk(command, base0, home, depth, win, rebound);
+    const bash = walk(command, base0, home, depth, null, rebound, true);
+    // Inside a nested interpreter (bash -c, powershell -c, cmd /c, eval, npx ...) the shell is not the tool's: both readings count in full there.
+    if (windowsFirst !== null) for (const it of windowsFirst ? bash : win) if (!it.nested) it.alt = true;
+    return bash.concat(win);
+  }
+  const out = acc || []; if (!acc) { out.cds = 0; out.win = false; } const cmd = String(command || ''); const rb = !!rebound || REBINDS.test(cmd);
   if (!cmd.trim()) return out;
   if (cmd.length > MAX_CMD) { out.push({ kind: 'unsure', why: 'the command is too long to read (' + cmd.length + ' characters)' }); return out; }
   if ((depth || 0) > 4) { out.push({ kind: 'unsure', why: 'commands nested too deep' }); return out; }
   const locals = {}; const R = resolver(home, rb, locals);
   let cwd = base0; let prev = base0; const stack = [];
   for (const d of C.dotnetWrites(cmd)) out.push(...(typeof d === 'string' ? R.target(d, cwd) : [{ kind: 'unsure', why: d.unsure }]));
-  for (const seg of parse(cmd)) {
+  for (const seg of parse(cmd, out.win)) {
     // Leading assignments and shell keywords (do rm x, then rm x, { rm x; }) are not the command: the next word is.
     let ws = seg.words.slice(); const assigns = [];
     while (ws.length && (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(ws[0]) || SHELL_WORD.test(ws[0]))) { if (!SHELL_WORD.test(ws[0])) assigns.push(ws[0]); ws.shift(); }
@@ -207,7 +220,7 @@ function walk(command, base0, home, depth, acc, rebound) {
     const redirs = seg.redirs;
     const tool = runnerOf(ws);
     if (tool !== null) {
-      walk(tool, here, home, (depth || 0) + 1, out, rb);
+      nested(out, () => walk(tool, here, home, (depth || 0) + 1, out, rb));
       for (const a of ws.slice(1)) if (PATH_ARG(a)) for (const t of R.target(a, here)) out.push(Object.assign(t, { viaTool: true }));
       for (const t of redirs.filter((x) => !NULLS.test(x))) out.push(...R.target(t, here, true));
       continue;
@@ -220,7 +233,7 @@ function walk(command, base0, home, depth, acc, rebound) {
     if (SHELL_WRAP.test(v0)) {
       const sub = inner(ws);
       if (sub === null) { out.push({ kind: 'unsure', why: v0 + ' runs another program whose writes cannot be read' }); continue; }
-      for (const c of sub) walk(c, here, home, (depth || 0) + 1, out, rb);
+      for (const c of sub) nested(out, () => walk(c, here, home, (depth || 0) + 1, out, rb));
       for (const t of redirs.filter((x) => !NULLS.test(x))) out.push(...R.target(t, here, true));
       if (!/^find$/i.test(v0)) continue;
     }
@@ -261,4 +274,10 @@ function reaches(w, p) {
   for (let i = 0; i < Math.min(segs.length, w.glob.length); i++) { if (w.glob[i] === '**') return true; if (!M.segMatch(w.glob[i], segs[i], process.platform === 'win32')) return false; }
   return true;
 }
-module.exports = { walk, fileTarget, reaches, dirFlags, hookDirs, trusted };
+/** The writes of one tool call: the Bash tool reads backslashes as bash does first, PowerShell as Windows paths first; the other reading
+ *  only blocks (alt), except inside a nested interpreter and for an unknown tool, where both count in full. */
+// Any other tool with a command (a missing or unknown tool_name) has no known shell: both readings count in full (null).
+const walkFor = (tool, command, base0, home) => walk(command, base0, home, 0, null, false, false, tool === 'Bash' ? false : tool === 'PowerShell' ? true : null);
+/** Marks the writes a nested interpreter adds to out. */
+function nested(out, run) { const n = out.length; run(); for (let k = n; k < out.length; k++) out[k].nested = true; }
+module.exports = { walk, walkFor, fileTarget, reaches, dirFlags, hookDirs, trusted };

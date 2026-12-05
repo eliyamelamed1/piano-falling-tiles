@@ -1,0 +1,7 @@
+# Text files are LF in the repo AND in the working tree, whatever core.autocrlf a machine has (Windows defaults to true).
+# The kit compares files byte for byte against what it generates (INDEX.md, MODELS.md, guards/README.md, docs/guide.html,
+# the installed .claude/ copy), and those are written with LF.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf

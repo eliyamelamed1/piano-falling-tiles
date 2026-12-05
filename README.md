@@ -3,6 +3,10 @@
 A kit for working with coding agents on tasks that need planning. Claude Code only; the hooks are guard rails, not a sandbox.
 You stop three times; the agent does the rest, and hooks make sure no step is skipped.
 
+[![ci](https://github.com/eliyamelamed1/piano-falling-tiles/actions/workflows/ci.yml/badge.svg)](https://github.com/eliyamelamed1/piano-falling-tiles/actions/workflows/ci.yml)
+
+CI runs the full suite on Linux and Windows, Node 18 and 22.
+
 ```mermaid
 flowchart LR
   Q["1 · Questions<br/>you answer"]:::you --> P["2 · Plan page<br/>you approve"]:::you

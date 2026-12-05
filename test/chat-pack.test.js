@@ -7,7 +7,7 @@ const ROOT = path.resolve(__dirname, '..');
 const FLOW = path.join(ROOT, 'workflow', 'skills', 'flow'); const CHAT = path.join(ROOT, 'workflow', 'skills', 'flow-chat');
 const { plan } = require('./workflow/plan-fixture');
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p)).replace(/\\/g, '/');
-const HAVE_UNZIP = cp.spawnSync('unzip', ['-v']).status === 0;
+const { readZip } = require('./zip-reader');
 const SHARED = ['build-page.js', 'plan-page.js', 'page-template.html', 'plan-template.html'];
 const fx = (n) => JSON.parse(fs.readFileSync(path.join(FLOW, 'test', 'fixtures', n + '.json'), 'utf8'));
 
@@ -17,7 +17,8 @@ function pack() {
   const home = tmp('chatpack-home-'); const out = tmp('chatpack-out-'); const dir = tmp('chatpack-unzip-');
   const env = Object.assign({}, process.env, { HOME: home, USERPROFILE: home }); delete env.FLOW_HOOK; delete env.CLAUDE_PROJECT_DIR;
   const r = cp.spawnSync(process.execPath, [path.join(ROOT, 'install.js'), '--chat', out], { encoding: 'utf8', env }); assert.equal(r.status, 0, r.stderr);
-  const u = cp.spawnSync('unzip', ['-q', out + '/flow-chat.skill', '-d', dir], { encoding: 'utf8' }); assert.equal(u.status, 0, u.stderr);
+  const z = readZip(fs.readFileSync(out + '/flow-chat.skill')); // read in node: Windows has no `unzip`
+  for (const [name, data] of Object.entries(z)) { const f = path.join(dir, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); }
   return (packed = { out, dir, skill: dir + '/flow-chat' });
 }
 /** The command SKILL.md tells the chat agent to run: the first backticked `node build-page.js <kind> --dir <workdir> ...` pattern. */
@@ -34,7 +35,7 @@ function run(kind, workdir, data) {
 }
 const chatPlan = (type) => plan((d) => { d.type = type; if (type === 'research') { delete d.spec.canBreak; d.tasks.forEach((t) => { delete t.files; }); } });
 
-test('flow-chat.skill holds the builder, both templates and the chat texts; the builder files are byte-identical to the flow skill', { skip: !HAVE_UNZIP }, () => {
+test('flow-chat.skill holds the builder, both templates and the chat texts; the builder files are byte-identical to the flow skill', () => {
   const { skill } = pack();
   for (const f of SHARED) { assert.ok(fs.existsSync(skill + '/' + f), f); assert.deepEqual(fs.readFileSync(skill + '/' + f), fs.readFileSync(path.join(FLOW, f)), f + ' differs from workflow/skills/flow'); }
   for (const f of ['SKILL.md', 'checklists.md', 'pages.md', 'PROJECT-RULES.template.md']) assert.ok(fs.existsSync(skill + '/' + f), f);
@@ -48,7 +49,7 @@ test('no builder or template file in workflow/skills/flow-chat duplicates one of
 test('SKILL.md names the build command, and the pack runs it', () => { assert.match(skillCommand(), /^node build-page\.js <kind> --dir <workdir> --reply ok$/); });
 
 for (const type of ['build', 'code', 'research']) {
-  test('unzipped pack: a ' + type + ' plan builds in the new short format with the chat reply wording', { skip: !HAVE_UNZIP }, () => {
+  test('unzipped pack: a ' + type + ' plan builds in the new short format with the chat reply wording', () => {
     const wd = tmp('chatwork-'); const r = run('plan', wd, chatPlan(type)); assert.equal(r.status, 0, r.err); const s = r.html;
     assert.deepEqual([...s.matchAll(/data-short="(\w+)"/g)].map((m) => m[1]), ['problem', 'fix', 'first']);
     assert.deepEqual([...s.matchAll(/data-spec="(\w+)"/g)].map((m) => m[1]), ['solve', 'today', 'suggest', 'after', 'done', 'not']);
@@ -63,7 +64,7 @@ for (const type of ['build', 'code', 'research']) {
   });
 }
 
-test('unzipped pack: build and code plans without canBreak are refused, research is not', { skip: !HAVE_UNZIP }, () => {
+test('unzipped pack: build and code plans without canBreak are refused, research is not', () => {
   for (const type of ['build', 'code']) {
     const d = chatPlan(type); delete d.spec.canBreak; const wd = tmp('chatwork-'); const r = run('plan', wd, d);
     assert.equal(r.status, 1, type); assert.match(r.err, /canBreak/); assert.equal(r.html, '', 'nothing built');
@@ -71,7 +72,7 @@ test('unzipped pack: build and code plans without canBreak are refused, research
   const d = chatPlan('research'); assert.equal(run('plan', tmp('chatwork-'), d).status, 0);
 });
 
-test('unzipped pack: questions and explain pages build, and the explain page asks for the chat reply', { skip: !HAVE_UNZIP }, () => {
+test('unzipped pack: questions and explain pages build, and the explain page asks for the chat reply', () => {
   const q = run('questions', tmp('chatwork-'), fx('questions')); assert.equal(q.status, 0, q.err); assert.match(q.html, /<title>[^<]*Lock an account/);
   const x = run('explain', tmp('chatwork-'), fx('explain')); assert.equal(x.status, 0, x.err); assert.match(x.html, /then ok\./); assert.doesNotMatch(x.html, /\/flow ok/);
 });

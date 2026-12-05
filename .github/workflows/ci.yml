@@ -1,0 +1,85 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    name: ci (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [18, 22]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Full history: the kit's own checks and the tests that build kit copies run git against the clone; a shallow clone is the one thing a user's checkout is not.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+
+      # The installer and the tests write to the user's home. Point HOME, USERPROFILE and the temp dirs at a throwaway folder for every later step.
+      # (Temp dirs too: the Windows runner's default TEMP is an 8.3 short path, which would hide real-path comparisons behind noise.)
+      - name: Throwaway home and temp
+        run: |
+          node -e "
+          const fs = require('fs'), path = require('path');
+          const base = path.join(process.env.RUNNER_TEMP, 'agentio-ci');
+          const home = path.join(base, 'home'), tmp = path.join(base, 'tmp');
+          fs.mkdirSync(home, { recursive: true }); fs.mkdirSync(tmp, { recursive: true });
+          const env = { HOME: home, USERPROFILE: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
+          fs.appendFileSync(process.env.GITHUB_ENV, Object.entries(env).map(([k, v]) => k + '=' + v + '\n').join(''));
+          "
+
+      # Tests that commit in temp repos need an identity. This writes to the throwaway home above.
+      - name: Git identity
+        run: |
+          git config --global user.name "agentio-ci"
+          git config --global user.email "ci@agentio.invalid"
+          git config --global init.defaultBranch main
+
+      - name: Versions
+        run: |
+          node --version
+          git --version
+          git config --get core.autocrlf || echo "core.autocrlf unset"
+
+      # run-tests.js = every *.test.js, then evals/check.js --compare, then scripts/guide.js --check.
+      - name: Test suite (run-tests.js)
+        run: node run-tests.js
+
+      - name: Installed hooks and skills are current (install.js --home --check)
+        run: node install.js --home --check
+
+      - name: Facts scan
+        run: node scripts/facts-scan.js
+
+      - name: Team roster (team/lib.js --check)
+        run: node team/lib.js --check
+
+      - name: Decision records (scripts/decisions.js --check)
+        run: node scripts/decisions.js --check
+
+      - name: Vendored skills (scripts/vendor.js --check)
+        run: node scripts/vendor.js --check
+
+      - name: Always-loaded context budget (guards/context.js)
+        run: node guards/context.js

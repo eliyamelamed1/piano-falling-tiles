@@ -62,12 +62,19 @@ test('finding 1: in a plain repo the installer and the .claude folder are locked
 test('finding 2: approval cannot be forged from another project by an unreadable path or an inline script', () => {
   const w = kitHome(); const h = w.home;
   const forged = ['echo {} > $HOME/.claude/flow-state/x.json', 'echo {} > ${HOME}/.claude/flow-state/x.json', 'echo {} > ~/.claude/flow-state/x.json', 'echo {} >> ~/.claude/flow-state/x.json',
-    'echo {} > %USERPROFILE%/.claude/flow-state/x.json', 'cp x ~/.claude/flow-state/', 'cp x ' + HOME + '/.claude/flow-state', 'echo {} > ${X}/y.json', 'echo {} > $X', 'echo {} > $(echo x)', 'echo {} > `echo x`',
+    'echo {} > %USERPROFILE%/.claude/flow-state/x.json', 'cp x ~/.claude/flow-state/', 'cp x ' + HOME + '/.claude/flow-state',
+    // A Windows path in backslashes (D:\a\_temp\...\.claude): "\_" and "\." are separators there, not escapes. Written so on every OS.
+    'cp x ' + HOME.replace(/\//g, '\\') + '\\.claude\\flow-state', 'echo {} > ' + HOME.replace(/\//g, '\\') + '\\.claude\\flow-state\\x.json', 'echo {} > ${X}/y.json', 'echo {} > $X', 'echo {} > $(echo x)', 'echo {} > `echo x`',
     'echo {} > %APPDATA%/x', 'echo x > ~other/x', 'pwsh -c "Set-Content $env:USERPROFILE/.claude/flow-state/x.json x"',
     'node -e "const p=require(\'os\').homedir()+\'/.claude/flow-\'+\'state/x.json\';require(\'fs\').writeFileSync(p,\'{}\')"',
     'python3 -c "open(\'x\',\'w\').write(1)"', 'perl -e "open(F,\'>x\')"', 'ruby -e "File.write(\'x\',\'y\')"', 'php -r "file_put_contents(\'x\',\'y\');"',
     'deno eval "Deno.writeTextFileSync(\'x\',\'y\')"', 'bun -e "Bun.write(\'x\',\'y\')"', 'node -p "require(\'child_process\').execSync(\'rm x\')"', '$CMD x', 'cd $D && rm x'];
+  // bash drops an unquoted backslash before a letter too: these write ~/.claude/flow-state itself.
+  // Inside double quotes the backslash stays (bash); a Windows tool takes it as a separator: HOME/.claude\flow-state is the state there.
+  forged.push('echo {} > ~/.claude/flow-st\\ate/x.json', 'echo {} > ~/.cl\\aude/flow-state/x.json', 'cp x ~/.claude/flow-st\\\nate/', 'echo {} > "' + HOME + '/.claude\\flow-state/x.json"');
   for (const c of forged) { assert.equal(hbash(h, w.b, c).code, 2, 'from b: ' + c); assert.equal(hbash(h, h, c).code, 2, 'from home: ' + c); }
+  // Quoted, the backslash stays in the name: "flow-st\ate" is the file flow-st\ate (bash) or flow-st/ate (Windows), never flow-state.
+  for (const c of ['echo {} > ~/.claude/"flow-st\\ate"/x.json', "echo {} > ~/.claude/'flow-st\\ate'/x.json"]) assert.equal(hbash(h, w.b, c).code, 0, 'quoted backslash is not the state folder: ' + c);
   assert.equal(hbash(h, w.b, 'echo x > ../{a,b}/src/x.js').code, 2, 'brace reaching a'); assert.equal(hbash(h, h, 'echo x > projects/{b,a}/src/x.js').code, 2);
   assert.equal(hbash(h, w.b, 'echo x > src/{x,y}.js').code, 0, 'brace inside b only');
   for (const c of ['echo x > $HOME/out.txt', 'node -e "console.log(1)"', 'python3 -c "print(1)"', "awk '{print $1}' f", 'echo $HOME', 'ls $HOME', 'cat ~/.claude/flow-state/x.json', 'node -e "require(\'fs\').readFileSync(\'x\')"'])

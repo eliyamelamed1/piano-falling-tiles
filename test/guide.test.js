@@ -182,7 +182,14 @@ const all = (d) => [].concat(...d.tabs.map((t) => t.items));
 const item = (d, tab, name) => d.tabs.find((t) => t.id === tab).items.find((i) => i.name === name);
 const rowOf = (h, name) => h.split(' data-row ').slice(1).find((r) => r.includes('<a href="../') && new RegExp('<span class="nm"><a [^>]*>' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '</a>').test(r));
 const putMap = (d, enforced) => fs.writeFileSync(path.join(d, 'scripts', 'guide-enforcement.json'), JSON.stringify({ enforced }));
-const gitIn = (d, ...a) => cp.spawnSync('git', a, { cwd: d, encoding: 'utf8', env: Object.assign({}, process.env, { GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull }) });
+// git with no user or system config: an empty file, not os.devNull (\\.\nul on Windows, which git there does not take as a config file).
+// A failed git call fails the test with git's own words: silently, the build would fall back to the filesystem walk and pass for git.
+const NO_GIT_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gitcfg-')), 'empty'); fs.writeFileSync(NO_GIT_CONFIG, '');
+const gitIn = (d, ...a) => {
+  const r = cp.spawnSync('git', a, { cwd: d, encoding: 'utf8', env: Object.assign({}, process.env, { GIT_CONFIG_GLOBAL: NO_GIT_CONFIG, GIT_CONFIG_NOSYSTEM: '1' }) });
+  assert.equal(r.status, 0, 'git ' + a.join(' ') + ' failed: ' + (r.error ? r.error.message : r.stderr));
+  return r;
+};
 
 test('R1 three kinds of evidence, three looks: a coverage case is "coverage", never green; the legend defines each once', () => {
   for (const n of ['research', 'task-definition', 'architecture']) { const it = item(data, 'guides', n); assert.equal(it.state, 'coverage', n); assert.equal(it.enforced.length, 0, n); assert.ok(it.coverage.length, n); }
@@ -251,7 +258,7 @@ test('R5 an off-by-default rule says so and enforces nothing; the legend says it
 test('R6 an untracked local folder does not break the build: in git only tracked and staged folders count; outside git, an ignore list and .gitignore', () => {
   const g = fixture(); gitIn(g, 'init', '-q'); gitIn(g, 'add', '-A'); assert.equal(tryBuild(g), null, 'a clean git copy builds');
   fs.mkdirSync(path.join(g, '.vscode')); fs.writeFileSync(path.join(g, '.vscode', 'settings.json'), '{}'); fs.mkdirSync(path.join(g, 'scratch')); fs.writeFileSync(path.join(g, 'scratch', 'a.txt'), 'x');
-  assert.equal(tryBuild(g), null, 'untracked folders are not walked in git');
+  assert.equal(tryBuild(g), null, 'untracked folders are not walked in git (cdup "' + gitIn(g, 'rev-parse', '--show-cdup').stdout.trim() + '", ' + gitIn(g, 'ls-files').stdout.split('\n').length + ' files listed)');
   gitIn(g, 'add', 'scratch'); assert.match(tryBuild(g), /folder scratch\/ is claimed by no tab/);
   const f = fixture(); fs.mkdirSync(path.join(f, '.vscode')); fs.mkdirSync(path.join(f, 'node_modules', 'x'), { recursive: true }); fs.mkdirSync(path.join(f, 'cache')); fs.writeFileSync(path.join(f, '.gitignore'), rd(path.join(ROOT, '.gitignore')) + 'cache/\n');
   assert.equal(tryBuild(f), null, 'outside git: dot folders, node_modules and ignored folders are skipped');

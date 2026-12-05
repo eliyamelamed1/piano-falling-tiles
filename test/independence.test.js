@@ -125,7 +125,8 @@ test('The tamper check fingerprints the independence guard and the model table',
 });
 test('The mode line does not grow flow-turn: an ordinary prompt prints no more than before T4', () => {
   const BEFORE = { plan: 787, build: 680, review: 686, none: 427 }; // measured on the code before this ticket, repo path removed
-  const strip = (s) => s.split(ROOT).join('');
+  // The hooks print the repo path with forward slashes (L.norm); on Windows ROOT has backslashes, so both spellings go.
+  const strip = (s) => s.split(ROOT).join('').split(ROOT.replace(/\\/g, '/')).join('');
   for (const ph of ['plan', 'build', 'review']) { const d = project(); at(d, ph); const o = strip(say(d, 'hello there').out); assert.ok(o.length <= BEFORE[ph], ph + ': ' + o.length); assert.doesNotMatch(o, /strong mode|weak mode/); }
   assert.ok(strip(say(project(), 'hello there').out).length <= BEFORE.none);
 });

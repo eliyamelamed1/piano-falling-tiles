@@ -25,7 +25,7 @@ const FACET = { workflow: '', team: 'model · effort', guides: '', guards: 'even
 const CLAIMS = {
   workflow: [{ p: 'workflow', tree: true }], team: [{ p: 'team', tree: true }], guides: [{ p: 'guides', tree: true }], guards: [{ p: 'guards', tree: true }],
   factory: [{ p: 'factory', tree: true }], evals: [{ p: 'evals', tree: true }], vendor: [{ p: 'vendor', tree: true }], decisions: [{ p: 'docs/decisions', tree: true }],
-  repo: [{ p: 'scripts', tree: true }, { p: 'test', tree: true }, { p: 'chat-pack', tree: true }, { p: 'projects', tree: true }, { p: '.claude', tree: true }, { p: 'docs' }],
+  repo: [{ p: 'scripts', tree: true }, { p: 'test', tree: true }, { p: 'chat-pack', tree: true }, { p: 'projects', tree: true }, { p: '.claude', tree: true }, { p: '.github', tree: true }, { p: 'docs' }],
 };
 /** The folders that are not a part: one line each (a small mapping, as the ticket allows). A folder missing here fails the build. */
 const OTHER = {
@@ -33,6 +33,7 @@ const OTHER = {
   'test': 'The kit\'s own tests (node:test), one folder per part; node run-tests.js runs them all.',
   'docs': 'The kit\'s decision records and this guide page.',
   '.claude': 'The kit installed into this repo (node install.js --home), so it works right after a clone.',
+  '.github': 'CI: the workflow that runs the tests and checks on Linux and Windows for every pull request and push to main.',
   'chat-pack': 'The project-rules template for Claude app chats (the pack itself is built by node install.js --chat).',
   'projects': 'Your projects when the kit is a home repo; gitignored, each has its own remote.',
 };
@@ -325,8 +326,10 @@ const BUILDERS = { workflow: workflowTab, team: teamTab, guides: guidesTab, guar
  *  untracked folder (.vscode, a scratch dir) cannot break the build. Outside git: the filesystem, without .git, node_modules, .flow, dot folders
  *  the kit does not own (.claude is its own), whatever .gitignore names, a project's own files and ignored output. */
 function gitFolders(root) {
-  let top; try { top = cp.execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { return null; }
-  if (path.resolve(top) !== path.resolve(root) && fs.realpathSync(top) !== fs.realpathSync(root)) return null;
+  // git itself says whether root is the top level (empty "cdup"): comparing paths fails on Windows, where the temp folder may be
+  // spelled with an 8.3 short name and git prints the long form with forward slashes.
+  let up; try { up = cp.execFileSync('git', ['rev-parse', '--show-cdup'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (e) { return null; }
+  if (up !== '') return null;
   let out; try { out = cp.execFileSync('git', ['ls-files', '-z', '--cached'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { return null; }
   const set = new Set();
   for (const f of out.split('\0').filter(Boolean)) { const parts = f.split('/'); parts.pop(); for (let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join('/')); }
@@ -344,7 +347,7 @@ function walkDirs(root) {
   const out = []; const ign = ignoreTests(root);
   (function walk(rel) {
     for (const n of dirs(path.join(root, rel))) {
-      const r = rel ? rel + '/' + n : n; if (SKIP_DIRS.has(n) || IGNORED.includes(r) || /^projects\/[^/]+/.test(r) || (n.startsWith('.') && n !== '.claude') || ign.some((f) => f(r))) continue;
+      const r = rel ? rel + '/' + n : n; if (SKIP_DIRS.has(n) || IGNORED.includes(r) || /^projects\/[^/]+/.test(r) || (n.startsWith('.') && n !== '.claude' && n !== '.github') || ign.some((f) => f(r))) continue;
       out.push(r); walk(r);
     }
   })('');

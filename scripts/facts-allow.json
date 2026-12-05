@@ -14,6 +14,12 @@
       "reason": "The clone URL of this repo (it lives under the owner's account)."
     },
     {
+      "path": "README.md",
+      "pattern": "owner-name",
+      "lineRe": "^\\[!\\[ci\\]\\(https://github\\.com/eliyamelamed1/",
+      "reason": "The CI badge URL of this repo (it lives under the owner's account; update it when the repo is renamed)."
+    },
+    {
       "path": "**/hooks/flow-lib.js",
       "pattern": "hebrew",
       "lineRe": "^const APPROVAL_(WORDS|NAMED) = .*מאשר",
